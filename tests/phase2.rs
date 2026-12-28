@@ -310,6 +310,72 @@ fn export_json_record_fields_exclude_expanded_components() {
     assert!(!fields.contains_key("position_lat"));
 }
 
+#[test]
+fn export_json_keeps_native_enhanced_fields_when_components_collide() {
+    let dir = tempfile::tempdir().unwrap();
+    let input_json = dir.path().join("native.json");
+    let fit_path = dir.path().join("native.fit");
+    let export_json = dir.path().join("exported.json");
+
+    std::fs::write(
+        &input_json,
+        r#"{
+          "messages": [
+            {
+              "type": "record",
+              "fields": {
+                "timestamp": "2021-07-20T21:11:20+00:00",
+                "speed": 1.0,
+                "enhanced_speed": 2.5,
+                "altitude": 127.0,
+                "enhanced_altitude": 200.0
+              }
+            }
+          ]
+        }"#,
+    )
+    .unwrap();
+
+    Command::cargo_bin("fit-editor")
+        .unwrap()
+        .args([
+            "encode",
+            input_json.to_str().unwrap(),
+            "-o",
+            fit_path.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    Command::cargo_bin("fit-editor")
+        .unwrap()
+        .args([
+            "export",
+            fit_path.to_str().unwrap(),
+            "--format",
+            "json",
+            "--output",
+            export_json.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&export_json).unwrap()).unwrap();
+    let record = json["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|msg| msg["type"] == "record")
+        .expect("encoded file should contain a record message");
+    let fields = record["fields"].as_object().expect("record fields object");
+
+    assert_eq!(fields["speed"], serde_json::json!(1.0));
+    assert_eq!(fields["enhanced_speed"], serde_json::json!(2.5));
+    assert_eq!(fields["altitude"], serde_json::json!(127.0));
+    assert_eq!(fields["enhanced_altitude"], serde_json::json!(200.0));
+}
+
 // ─── Encode error handling ──────────────────────────────────────────
 
 #[test]

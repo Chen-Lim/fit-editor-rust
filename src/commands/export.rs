@@ -51,22 +51,15 @@ pub fn run(
 
     match format {
         ExportFormat::Json => {
-            // fit-sdk-rust 0.3.0 gives expanded component fields the target
-            // field's real definition number, so `field_def_num != 0` no longer
-            // identifies synthesized fields. Decode once more with component
-            // expansion off and keep only standard fields that were on the wire.
+            // fit-sdk-rust 0.3.0 upserts expanded components onto a native field
+            // of the same name, so JSON must serialize the pre-expansion decode.
+            // That keeps wire values such as native `enhanced_speed` and still
+            // omits components that were never present on the wire.
             let (wire_messages, _) = Decoder::builder(&bytes)
                 .expand_components(false)
                 .build()
                 .read_all();
-            export_json(
-                &messages,
-                &wire_messages,
-                &header,
-                output,
-                message_filter,
-                pretty,
-            )
+            export_json(&wire_messages, &header, output, message_filter, pretty)
         }
         ExportFormat::Csv => export_csv(&messages, output, message_filter),
         ExportFormat::Gpx => export_gpx(&messages, output),
@@ -75,7 +68,6 @@ pub fn run(
 
 fn export_json(
     messages: &[fit::Message],
-    wire_messages: &[fit::Message],
     header: &fit::FileHeader,
     output: Option<&str>,
     message_filter: Option<&str>,
@@ -103,15 +95,12 @@ fn export_json(
                 fields: msg
                     .fields
                     .iter()
-                    // Skip component-synthesized fields and developer fields.
-                    // Keep the historical `field_def_num != 0` exclusion so
-                    // `position_lat` (profile field 0) stays out of JSON, matching
-                    // the 0.2.1 export contract.
+                    // Messages are decoded with component expansion off, so
+                    // synthesized fields are absent. Keep the historical
+                    // `field_def_num != 0` exclusion so `position_lat` (profile
+                    // field 0) stays out of JSON, matching the 0.2.1 contract.
                     .filter(|f| match f.kind {
-                        FieldKind::Standard { field_def_num } => {
-                            field_def_num != 0
-                                && is_wire_standard_field(wire_messages, idx, &f.name)
-                        }
+                        FieldKind::Standard { field_def_num } => field_def_num != 0,
                         FieldKind::Developer { .. } => false,
                     })
                     // Skip byte-array fields — JSON has no lossless byte representation
@@ -278,15 +267,6 @@ fn export_gpx(messages: &[Message], output: Option<&str>) -> Result<(), CliError
     }
 
     Ok(())
-}
-
-/// True when `name` is a standard field present before component expansion.
-fn is_wire_standard_field(wire_messages: &[fit::Message], idx: usize, name: &str) -> bool {
-    wire_messages.get(idx).is_some_and(|wire| {
-        wire.fields
-            .iter()
-            .any(|field| field.name == name && matches!(field.kind, FieldKind::Standard { .. }))
-    })
 }
 
 /// Convert semicircles to degrees (lat/lon in FIT)
