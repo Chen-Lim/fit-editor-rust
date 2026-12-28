@@ -15,7 +15,7 @@ name = "fit-editor"
 path = "src/main.rs"
 
 [dependencies]
-fit-sdk-rust = "0.2"
+fit-sdk-rust = "0.3.0"
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
 serde = { version = "1", features = ["derive"] }
