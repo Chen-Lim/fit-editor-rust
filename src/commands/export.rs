@@ -50,7 +50,17 @@ pub fn run(
     let (messages, _errors) = Decoder::builder(&bytes).build().read_all();
 
     match format {
-        ExportFormat::Json => export_json(&messages, &header, output, message_filter, pretty),
+        ExportFormat::Json => {
+            // fit-sdk-rust 0.3.0 upserts expanded components onto a native field
+            // of the same name, so JSON must serialize the pre-expansion decode.
+            // That keeps wire values such as native `enhanced_speed` and still
+            // omits components that were never present on the wire.
+            let (wire_messages, _) = Decoder::builder(&bytes)
+                .expand_components(false)
+                .build()
+                .read_all();
+            export_json(&wire_messages, &header, output, message_filter, pretty)
+        }
         ExportFormat::Csv => export_csv(&messages, output, message_filter),
         ExportFormat::Gpx => export_gpx(&messages, output),
     }
@@ -85,7 +95,10 @@ fn export_json(
                 fields: msg
                     .fields
                     .iter()
-                    // Skip component-synthesized fields and developer fields
+                    // Messages are decoded with component expansion off, so
+                    // synthesized fields are absent. Keep the historical
+                    // `field_def_num != 0` exclusion so `position_lat` (profile
+                    // field 0) stays out of JSON, matching the 0.2.1 contract.
                     .filter(|f| match f.kind {
                         FieldKind::Standard { field_def_num } => field_def_num != 0,
                         FieldKind::Developer { .. } => false,
