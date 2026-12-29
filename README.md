@@ -15,9 +15,17 @@ Built on top of [fit-sdk-rust](https://github.com/Chen-Lim/fit-sdk-rust), `fit-e
 
 ## Installation
 
-```bash
-cargo install fit-editor
-```
+Download a prebuilt binary from [GitHub Releases](https://github.com/Chen-Lim/fit-editor-rust/releases):
+
+| Platform | Artifact |
+|----------|----------|
+| Linux x86_64 | `fit-editor-v*-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux aarch64 | `fit-editor-v*-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon | `fit-editor-v*-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `fit-editor-v*-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `fit-editor-v*-x86_64-pc-windows-msvc.zip` |
+
+Each archive has a matching `.sha256` checksum file.
 
 Or build from source:
 
@@ -28,6 +36,14 @@ cargo install --path .
 ```
 
 Requires Rust 1.75+.
+
+## Releasing
+
+1. Set `version` in `Cargo.toml` (and refresh `Cargo.lock` if needed).
+2. Commit the version bump to `main`.
+3. Tag that commit as `vX.Y.Z` matching `Cargo.toml` (for example `v0.1.0`) and push the tag.
+
+Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`, which builds the binaries above and publishes a GitHub Release. crates.io publish is left for a later step.
 
 ## Quick start
 
@@ -110,7 +126,7 @@ tests/             # phase2.rs, phase4.rs (integration tests)
 build.rs           # clap_mangen man-page generation
 ```
 
-See [docs/Rroadmap.md](docs/Rroadmap.md) for the phased plan. Phase 0–4 (code side) are complete; Phase 4.5 (CI release, Homebrew, crates.io publish) is upcoming.
+See [docs/Rroadmap.md](docs/Rroadmap.md) for the phased plan. Phase 0–4 (code side) are complete. GitHub Release CI is in place; Homebrew packaging and crates.io publish are still upcoming.
 
 ## License
 
