@@ -125,7 +125,8 @@ jobs:
           Copy-Item LICENSE, README.md $stage
           Compress-Archive -Path $stage -DestinationPath "$stem.zip"
           $hash = (Get-FileHash -Algorithm SHA256 "$stem.zip").Hash.ToLower()
-          "$hash  $stem.zip" | Set-Content -Encoding ascii "$stem.sha256"
+          # Use LF so sha256sum -c / shasum -c treat the archive name as a Unix path.
+          [System.IO.File]::WriteAllText("$stem.sha256", "$hash  $stem.zip`n")
           Get-Content "$stem.sha256"
 
       - name: Upload artifact
