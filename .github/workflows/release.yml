@@ -2,13 +2,25 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags:
+      # Matches Cargo.toml versions such as 0.1.0 → tag v0.1.0, including
+      # pre-releases like v0.1.0-rc.1. Same glob as Chen-Lim/fit-sdk-rust.
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
+  BIN_NAME: fit-editor
 
 jobs:
   build:
@@ -21,19 +33,23 @@ jobs:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
             archive: tar.gz
+            native: true
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-latest
+            os: ubuntu-24.04-arm
             archive: tar.gz
-            cross: true
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            archive: tar.gz
+            native: true
           - target: aarch64-apple-darwin
             os: macos-latest
             archive: tar.gz
+            native: true
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            archive: tar.gz
+            native: false
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             archive: zip
+            native: true
 
     steps:
       - uses: actions/checkout@v4
@@ -44,55 +60,88 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: release-${{ matrix.target }}
 
-      - name: Install cross
-        if: matrix.cross
-        run: cargo install cross --git https://github.com/cross-rs/cross
+      - name: Resolve package version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          CRATE_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          if [ -z "$CRATE_VERSION" ]; then
+            echo "::error::Could not read package version from Cargo.toml"
+            exit 1
+          fi
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG_VERSION="${GITHUB_REF_NAME#v}"
+            if [ "$CRATE_VERSION" != "$TAG_VERSION" ]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} does not match Cargo.toml version ${CRATE_VERSION}"
+              exit 1
+            fi
+          fi
+          echo "crate_version=${CRATE_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "asset_stem=${BIN_NAME}-v${CRATE_VERSION}-${{ matrix.target }}" >> "$GITHUB_OUTPUT"
 
-      - name: Build (cross)
-        if: matrix.cross
-        run: cross build --release --target ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
 
-      - name: Build (native)
-        if: ${{ !matrix.cross }}
-        run: cargo build --release --target ${{ matrix.target }}
+      - name: Smoke test binary
+        if: matrix.native
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="target/${{ matrix.target }}/release/${BIN_NAME}"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            BIN="${BIN}.exe"
+          fi
+          "$BIN" --version
 
       - name: Package (unix)
         if: matrix.archive == 'tar.gz'
+        shell: bash
         run: |
-          cd target/${{ matrix.target }}/release
-          tar czf ../../../fit-editor-${{ github.ref_name }}-${{ matrix.target }}.tar.gz fit-editor
-          cd -
+          set -euo pipefail
+          STEM="${{ steps.version.outputs.asset_stem }}"
+          STAGE="dist/${STEM}"
+          mkdir -p "$STAGE"
+          cp "target/${{ matrix.target }}/release/${BIN_NAME}" "$STAGE/"
+          cp LICENSE README.md "$STAGE/"
+          tar -C dist -czf "${STEM}.tar.gz" "$STEM"
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "${STEM}.tar.gz" > "${STEM}.sha256"
+          else
+            shasum -a 256 "${STEM}.tar.gz" > "${STEM}.sha256"
+          fi
+          cat "${STEM}.sha256"
 
       - name: Package (windows)
         if: matrix.archive == 'zip'
         shell: pwsh
         run: |
-          cd target/${{ matrix.target }}/release
-          Compress-Archive -Path fit-editor.exe -DestinationPath ../../../fit-editor-${{ github.ref_name }}-${{ matrix.target }}.zip
-          cd -
-
-      - name: Generate checksum
-        run: |
-          cd target/${{ matrix.target }}/release
-          if [ "${{ matrix.archive }}" = "zip" ]; then
-            sha256sum ../../../fit-editor-${{ github.ref_name }}-${{ matrix.target }}.zip > ../../../fit-editor-${{ github.ref_name }}-${{ matrix.target }}.sha256
-          else
-            sha256sum ../../../fit-editor-${{ github.ref_name }}-${{ matrix.target }}.tar.gz > ../../../fit-editor-${{ github.ref_name }}-${{ matrix.target }}.sha256
-          fi
-        shell: bash
+          $stem = "${{ steps.version.outputs.asset_stem }}"
+          $stage = Join-Path "dist" $stem
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/${env:BIN_NAME}.exe" $stage
+          Copy-Item LICENSE, README.md $stage
+          Compress-Archive -Path $stage -DestinationPath "$stem.zip"
+          $hash = (Get-FileHash -Algorithm SHA256 "$stem.zip").Hash.ToLower()
+          "$hash  $stem.zip" | Set-Content -Encoding ascii "$stem.sha256"
+          Get-Content "$stem.sha256"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fit-editor-${{ matrix.target }}
-          path: fit-editor-${{ github.ref_name }}-${{ matrix.target }}.*
+          name: ${{ steps.version.outputs.asset_stem }}
+          path: ${{ steps.version.outputs.asset_stem }}.*
+          if-no-files-found: error
 
   release:
-    name: Create Release
+    name: Create GitHub Release
     needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -102,8 +151,20 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - name: Verify artifacts
+        run: |
+          set -euo pipefail
+          ls -la artifacts
+          COUNT=$(find artifacts -type f | wc -l)
+          if [ "$COUNT" -lt 10 ]; then
+            echo "::error::Expected archives and checksums for 5 targets, found $COUNT files"
+            exit 1
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          fail_on_unmatched_files: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: artifacts/*
